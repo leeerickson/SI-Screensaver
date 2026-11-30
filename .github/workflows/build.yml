@@ -28,7 +28,11 @@ jobs:
     # branch or tag. GitHub creates it on the first run.
     environment: signing
     env:
-      SIGN: ${{ vars.ARTIFACT_SIGNING_ACCOUNT != '' }}
+      # The three signing settings may be saved as variables or as secrets.
+      SIGNING_ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT || secrets.ARTIFACT_SIGNING_ENDPOINT }}
+      SIGNING_ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT || secrets.ARTIFACT_SIGNING_ACCOUNT }}
+      SIGNING_PROFILE: ${{ vars.ARTIFACT_SIGNING_PROFILE || secrets.ARTIFACT_SIGNING_PROFILE }}
+      SIGN: ${{ (vars.ARTIFACT_SIGNING_ACCOUNT || secrets.ARTIFACT_SIGNING_ACCOUNT) != '' }}
       CC: gcc        # MSYS2 MinGW-w64 tool names
       RC: windres
     defaults:
@@ -43,6 +47,25 @@ jobs:
           msystem: MINGW64
           update: false
           install: mingw-w64-x86_64-gcc
+
+      - name: Signing settings found
+        shell: pwsh
+        run: |
+          # Shows only whether each setting exists, never its value.
+          $found = [ordered]@{
+            'secret   AZURE_CLIENT_ID'           = '${{ secrets.AZURE_CLIENT_ID != '' }}'
+            'secret   AZURE_TENANT_ID'           = '${{ secrets.AZURE_TENANT_ID != '' }}'
+            'secret   AZURE_SUBSCRIPTION_ID'     = '${{ secrets.AZURE_SUBSCRIPTION_ID != '' }}'
+            'setting  ARTIFACT_SIGNING_ENDPOINT' = '${{ (vars.ARTIFACT_SIGNING_ENDPOINT || secrets.ARTIFACT_SIGNING_ENDPOINT) != '' }}'
+            'setting  ARTIFACT_SIGNING_ACCOUNT'  = '${{ (vars.ARTIFACT_SIGNING_ACCOUNT || secrets.ARTIFACT_SIGNING_ACCOUNT) != '' }}'
+            'setting  ARTIFACT_SIGNING_PROFILE'  = '${{ (vars.ARTIFACT_SIGNING_PROFILE || secrets.ARTIFACT_SIGNING_PROFILE) != '' }}'
+          }
+          foreach ($k in $found.Keys) { Write-Host ("{0,-38} {1}" -f $k, $(if ($found[$k] -eq 'true') { 'found' } else { 'MISSING' })) }
+          if ($env:SIGN -ne 'true') {
+            Write-Host "::warning::Signing skipped: ARTIFACT_SIGNING_ACCOUNT not found. Add it under Settings > Secrets and variables > Actions."
+          } elseif ($found.Values -contains 'False') {
+            throw "Some signing settings are missing (see above)."
+          }
 
       - name: Build screensaver
         run: ./build.sh scr
@@ -59,9 +82,9 @@ jobs:
         if: env.SIGN == 'true'
         uses: azure/artifact-signing-action@v2
         with:
-          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          endpoint: ${{ env.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ env.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ env.SIGNING_PROFILE }}
           files: ${{ github.workspace }}\SIScreensaver.scr
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
@@ -77,9 +100,9 @@ jobs:
         if: env.SIGN == 'true'
         uses: azure/artifact-signing-action@v2
         with:
-          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          endpoint: ${{ env.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ env.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ env.SIGNING_PROFILE }}
           files: ${{ github.workspace }}\SI Screensaver Setup.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
