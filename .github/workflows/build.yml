@@ -29,6 +29,8 @@ jobs:
     environment: signing
     env:
       SIGN: ${{ vars.ARTIFACT_SIGNING_ACCOUNT != '' }}
+      CC: gcc        # MSYS2 MinGW-w64 tool names
+      RC: windres
     defaults:
       run:
         shell: msys2 {0}
@@ -43,7 +45,7 @@ jobs:
           install: mingw-w64-x86_64-gcc
 
       - name: Build screensaver
-        run: CC=gcc RC=windres ./build.sh scr
+        run: ./build.sh scr
 
       - name: Sign in to Azure
         if: env.SIGN == 'true'
