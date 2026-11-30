@@ -116,26 +116,63 @@ removes the program, settings, Chrome profiles, shortcuts and the
 start-with-Windows entry.
 
 ## Code signing
-Without a signature, Windows SmartScreen warns "Windows protected your PC"
-(click **More info > Run anyway**). To remove the warning, sign the files with
-a code-signing certificate:
+Signed builds are made automatically by GitHub Actions
+(`.github/workflows/build.yml`) using **Azure Artifact Signing** (formerly
+Trusted Signing). Each push to `main` builds on Windows, signs
+`SIScreensaver.scr`, builds the installer around the signed copy, signs the
+installer, checks both signatures and uploads them as a build artifact
+(Actions tab > latest run > Artifacts). Pushing a tag such as `v2.3.1` also
+publishes them as a GitHub Release.
 
-- An OV or EV code-signing certificate from a certificate authority
-  (for example DigiCert, Sectigo or SSL.com), or
-- Microsoft Azure Trusted Signing (low monthly cost; needs identity checks).
+Until signing is set up, the workflow skips the signing steps and produces
+unsigned builds (artifact name ends in `-unsigned`).
 
-Then build with:
+### One-time setup
+1. **Azure subscription.** Sign in at https://portal.azure.com (a
+   pay-as-you-go subscription is fine). Under Subscriptions > your
+   subscription > Resource providers, register `Microsoft.CodeSigning`.
+2. **Artifact Signing account.** Create one (search "Artifact Signing" in the
+   portal), Basic plan (about $9.99/month). Note its region; the endpoint is
+   based on it, e.g. East US = `https://eus.codesigning.azure.net/`.
+3. **Identity validation.** In the account, open Identity validation and
+   create a *Public* validation for yourself or your business. Microsoft
+   checks your documents; this can take a few days. Eligibility rules for
+   individuals and organizations are set by Microsoft and have changed over
+   time, so check what the portal offers you.
+4. **Certificate profile.** Once validated, create a certificate profile of
+   type *Public Trust* linked to that validation. Note its name.
+5. **App registration for GitHub.** In Microsoft Entra ID > App
+   registrations, create one (e.g. "SI Screensaver signing"). Under
+   Certificates & secrets > Federated credentials, add *GitHub Actions
+   deploying Azure resources* with organization `leeerickson`, repository
+   `SI-Screensaver`, entity type **Environment**, environment name
+   `signing`. No password or secret is created.
+6. **Permission.** On the certificate profile (Access control (IAM)), assign
+   the role **Artifact Signing Certificate Profile Signer** to that app
+   registration.
+7. **GitHub settings.** In the repo, Settings > Secrets and variables >
+   Actions:
+   - Secrets: `AZURE_CLIENT_ID` (the app's Application ID),
+     `AZURE_TENANT_ID` (Directory ID), `AZURE_SUBSCRIPTION_ID`
+   - Variables: `ARTIFACT_SIGNING_ENDPOINT` (e.g.
+     `https://eus.codesigning.azure.net/`), `ARTIFACT_SIGNING_ACCOUNT`
+     (account name), `ARTIFACT_SIGNING_PROFILE` (certificate profile name)
+8. **Run it.** Actions tab > Build and sign > Run workflow (or push a tag
+   like `v2.3.1` for a release). The artifact name ends in `-signed`.
 
-    SIGN_PFX=/path/to/cert.pfx SIGN_PASS=yourpassword ./build.sh
+### What signing does and doesn't do
+- Windows shows the verified publisher name instead of "Unknown publisher",
+  and the files can't be altered without breaking the signature.
+- SmartScreen's "Windows protected your PC" can still appear for a while: it
+  is based on download reputation, which builds up as people run signed
+  copies.
 
-This signs the screensaver, embeds the signed copy in the installer, and signs
-the installer (SHA-256, timestamped). EV certificates on hardware tokens and
-Azure Trusted Signing are signed on Windows with `signtool` instead:
-
-    signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /a "SI Screensaver Setup.exe"
-
-(Sign `SIScreensaver.scr` first and rebuild the installer so the copy inside
-is signed too.)
+### Local signing (testing only)
+`build.sh` can still sign with a `.pfx` file via osslsigncode
+(`SIGN_PFX=cert.pfx SIGN_PASS=... ./build.sh`). Publicly trusted
+certificates are no longer issued as `.pfx` files (since June 2023 their
+keys must stay on a hardware token or in a cloud service), so this is only
+useful with a self-made test certificate.
 
 ## Technical notes
 - Chrome is controlled through its DevTools endpoints on `127.0.0.1`
@@ -145,7 +182,14 @@ is signed too.)
 - The DPI-aware screensaver places each Chrome window on its monitor and keeps
   checking for 20 seconds after launch.
 
-## Rebuild (Linux)
-    sudo apt-get install gcc-mingw-w64-x86-64 osslsigncode
+## Rebuild
+Linux:
+
+    sudo apt-get install gcc-mingw-w64-x86-64
     ./build.sh
+
+Windows (MSYS2 MINGW64 shell, `pacman -S mingw-w64-x86_64-gcc`):
+
+    CC=gcc RC=windres ./build.sh
+
 `make_icon.py` (needs Pillow) redraws both icons.

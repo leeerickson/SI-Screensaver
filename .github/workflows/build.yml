@@ -1,0 +1,115 @@
+# Builds SI Screensaver on Windows and signs it with Azure Artifact Signing.
+#
+# Signing runs only once these are set in the repo settings
+# (Settings > Secrets and variables > Actions):
+#   Secrets:   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+#   Variables: ARTIFACT_SIGNING_ENDPOINT, ARTIFACT_SIGNING_ACCOUNT,
+#              ARTIFACT_SIGNING_PROFILE
+# Until then it produces unsigned builds. See README > Code signing.
+#
+# Every run uploads the files as a downloadable artifact. Pushing a tag such
+# as v2.3.1 also publishes them as a GitHub Release.
+name: Build and sign
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # publish releases on tags
+  id-token: write   # sign in to Azure with OpenID Connect (no stored password)
+
+jobs:
+  build:
+    runs-on: windows-2025
+    # The Azure federated credential trusts this environment, whatever the
+    # branch or tag. GitHub creates it on the first run.
+    environment: signing
+    env:
+      SIGN: ${{ vars.ARTIFACT_SIGNING_ACCOUNT != '' }}
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install compiler (MSYS2 MinGW-w64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+
+      - name: Build screensaver
+        run: CC=gcc RC=windres ./build.sh scr
+
+      - name: Sign in to Azure
+        if: env.SIGN == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign screensaver
+        if: env.SIGN == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\SIScreensaver.scr
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: SI Screensaver
+          description-url: https://github.com/${{ github.repository }}
+
+      # Built after signing the .scr, so the copy inside the installer is signed.
+      - name: Build installer
+        run: ./build.sh installer
+
+      - name: Sign installer
+        if: env.SIGN == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\SI Screensaver Setup.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: SI Screensaver Setup
+          description-url: https://github.com/${{ github.repository }}
+
+      - name: Check signatures
+        shell: pwsh
+        run: |
+          $files = 'SIScreensaver.scr', 'SI Screensaver Setup.exe'
+          foreach ($f in $files) {
+            $s = Get-AuthenticodeSignature -FilePath $f
+            Write-Host ("{0}: {1} {2}" -f $f, $s.Status, $s.SignerCertificate.Subject)
+            if ($env:SIGN -eq 'true' -and $s.Status -ne 'Valid') {
+              throw "$f is not validly signed"
+            }
+          }
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: SI-Screensaver-${{ env.SIGN == 'true' && 'signed' || 'unsigned' }}
+          path: |
+            SI Screensaver Setup.exe
+            SIScreensaver.scr
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            SI Screensaver Setup.exe
+            SIScreensaver.scr
+          generate_release_notes: true
