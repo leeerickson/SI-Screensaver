@@ -41,12 +41,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Install compiler (MSYS2 MinGW-w64)
+      - name: Install compiler (MSYS2 UCRT64)
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: false
-          install: mingw-w64-x86_64-gcc
+          install: mingw-w64-ucrt-x86_64-gcc
 
       - name: Signing settings found
         shell: pwsh
@@ -123,7 +123,7 @@ jobs:
           }
 
       - name: Upload build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: SI-Screensaver-${{ env.SIGN == 'true' && 'signed' || 'unsigned' }}
           path: |
