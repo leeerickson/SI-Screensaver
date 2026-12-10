@@ -16,8 +16,8 @@ BEGIN
       VALUE "CompanyName", "StreamingIdiot"
       VALUE "FileDescription", "SI Screensaver Setup"
       VALUE "ProductName", "SI Screensaver"
-      VALUE "FileVersion", "2.3.1.0"
-      VALUE "ProductVersion", "2.3.1.0"
+      VALUE "FileVersion", "2.4.0.0"
+      VALUE "ProductVersion", "2.4.0.0"
       VALUE "OriginalFilename", "SI Screensaver Setup.exe"
     END
   END
