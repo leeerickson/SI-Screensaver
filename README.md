@@ -1,4 +1,4 @@
-# SI Screensaver 2.3.1
+# SI Screensaver 2.3.2
 
 A Windows screensaver and digital-signage player. Each monitor shows its own
 web pages full screen in Google Chrome. Monitors with nothing to show get the
@@ -45,7 +45,7 @@ to all** and **Reset pages** help fill the boxes.
 
 **Clock screen**
 - Time: Windows setting, 12-hour or 24-hour; show seconds; show the date.
-- Colour (Pink, White, Cyan, Gold, Green) and size (Small, Medium, Large).
+- Colour (Pink, White, Cyan, Gold, Green: the studio tools' spike-tape colours) and size (Small, Medium, Large).
 - *Weather for*: a city name, e.g. `Portland` or `Portland, Oregon`. Shows the
   current temperature and conditions, updated every 15 minutes. Uses the free
   Open-Meteo service (no account or key). Leave empty for no weather.
@@ -192,4 +192,4 @@ Windows (MSYS2 MINGW64 shell, `pacman -S mingw-w64-x86_64-gcc`):
 
     CC=gcc RC=windres ./build.sh
 
-`make_icon.py` (needs Pillow) redraws both icons.
+`make_icon.py` (needs Pillow) redraws both icons: Recital Show Player's navy tile and spike-tape strips (the icon family of all the studio tools), with a crescent moon for the screensaver and a download badge for the installer.

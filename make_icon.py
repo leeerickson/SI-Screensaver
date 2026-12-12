@@ -1,56 +1,59 @@
-# Draws the SI Screensaver icon (SI monogram + play badge) and writes SIScreensaver.ico
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+# Draws the SI Screensaver icons and writes SIScreensaver.ico / SIScreensaverSetup.ico (+ -icon.png previews).
+# Same family as the other studio tools: Recital Show Player's navy tile and three spike-tape strips; the
+# screensaver has a white crescent moon where the Show Player has its spotlight dot, and the installer adds
+# a pink download badge.   python3 make_icon.py   (needs Pillow)
+import math
+from PIL import Image, ImageDraw
 
-FONT = "/usr/share/fonts/opentype/inter/Inter-ExtraBold.otf"
+S = 1024                      # drawn at 2x the 512 design grid, then scaled down
+K = S / 512
+NAVY, WHITE = (26, 31, 51), (242, 243, 248)
+TAPES = [((92, 142, 248, 58), (244, 194, 0)), ((158, 232, 262, 58), (232, 82, 138)), ((110, 322, 246, 58), (27, 168, 188))]
+PINK = (232, 82, 138)
 
-def render(size, badge=True, setup=False):
-    S = 1024
+
+def rot(p, deg, c=(256, 256)):
+    a = math.radians(deg)
+    x, y = p[0] - c[0], p[1] - c[1]
+    return (c[0] + x * math.cos(a) - y * math.sin(a), c[1] + x * math.sin(a) + y * math.cos(a))
+
+
+def tape(d, x, y, w, h, fill):
+    # rounded corners are too small to matter at icon sizes once rotated; a polygon keeps it crisp
+    pts = [rot(p, -5) for p in ((x, y), (x + w, y), (x + w, y + h), (x, y + h))]
+    d.polygon([(px * K, py * K) for px, py in pts], fill=fill)
+
+
+def render(size, setup=False):
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    # diagonal gradient purple -> pink
-    grad = Image.new("RGBA", (S, S))
-    gp = grad.load()
-    a, b = (91, 33, 182), (236, 72, 153)
-    for y in range(S):
-        for x in range(0, S):
-            t = (x + y) / (2 * S - 2)
-            gp[x, y] = tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3)) + (255,)
-    mask = Image.new("L", (S, S), 0)
-    m = 40 if size > 32 else 0
-    ImageDraw.Draw(mask).rounded_rectangle((m, m, S - m, S - m), radius=220 if size > 32 else 150, fill=255)
-    img.paste(grad, (0, 0), mask)
-
     d = ImageDraw.Draw(img)
-    fs = 500 if badge else 680
-    font = ImageFont.truetype(FONT, fs)
-    text = "SI"
-    l, t, r, btm = d.textbbox((0, 0), text, font=font)
-    tx = (S - (r - l)) / 2 - l - (70 if badge else 0)
-    ty = (S - (btm - t)) / 2 - t - (90 if badge else 0)
-    # soft shadow
-    sh = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    ImageDraw.Draw(sh).text((tx + 14, ty + 18), text, font=font, fill=(40, 0, 60, 140))
-    img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(16)))
-    d.text((tx, ty), text, font=font, fill="white")
-
-    if badge:
-        cx, cy, rad = 790, 790, 150
-        g = 30
-        d.ellipse((cx - rad - g, cy - rad - g, cx + rad + g, cy + rad + g), fill=(226, 66, 150))
-        d.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), fill="white")
-        pink = (219, 39, 119)
-        if setup:   # download arrow for the installer
-            d.rectangle((cx - 28, cy - 95, cx + 28, cy + 5), fill=pink)
-            d.polygon([(cx - 80, cy - 5), (cx + 80, cy - 5), (cx, cy + 75)], fill=pink)
-            d.rectangle((cx - 85, cy + 85, cx + 85, cy + 108), fill=pink)
-        else:
-            p = 60
-            d.polygon([(cx - p * 0.8, cy - p * 1.1), (cx - p * 0.8, cy + p * 1.1), (cx + p * 1.25, cy)],
-                      fill=pink)
+    m = 16 if size > 24 else 4
+    d.rounded_rectangle((m * K, m * K, (512 - m) * K, (512 - m) * K), radius=(100 if size > 24 else 80) * K, fill=NAVY)
+    for (x, y, w, h), c in TAPES:
+        tape(d, x, y, w, h, c)
+    # crescent moon: a white disc with a navy disc taken out of its top right
+    moon = Image.new("L", (S, S), 0)
+    md = ImageDraw.Draw(moon)
+    cx, cy, r = 392, 138, 40
+    md.ellipse(((cx - r) * K, (cy - r) * K, (cx + r) * K, (cy + r) * K), fill=255)
+    cx2, cy2, r2 = 414, 118, 34
+    md.ellipse(((cx2 - r2) * K, (cy2 - r2) * K, (cx2 + r2) * K, (cy2 + r2) * K), fill=0)
+    img.paste(Image.new("RGBA", (S, S), WHITE + (255,)), (0, 0), moon)
+    if setup:
+        bx, by, br = 404, 404, 62
+        d.ellipse(((bx - br - 10) * K, (by - br - 10) * K, (bx + br + 10) * K, (by + br + 10) * K), fill=NAVY)
+        d.ellipse(((bx - br) * K, (by - br) * K, (bx + br) * K, (by + br) * K), fill=PINK)
+        w = 13 * K
+        d.line((bx * K, 368 * K, bx * K, 426 * K), fill="white", width=int(w))
+        d.line((380 * K, 404 * K, bx * K, 428 * K, 428 * K, 404 * K), fill="white", width=int(w), joint="curve")
+        d.line((378 * K, 444 * K, 430 * K, 444 * K), fill="white", width=int(w))
+        for x, y in ((bx, 368), (380, 404), (428, 404), (378, 444), (430, 444)):
+            d.ellipse(((x - 6.5) * K, (y - 6.5) * K, (x + 6.5) * K, (y + 6.5) * K), fill="white")
     return img.resize((size, size), Image.LANCZOS)
+
 
 sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
 for name, setup in (("SIScreensaver", False), ("SIScreensaverSetup", True)):
-    # small sizes keep the badge for setup so it is distinguishable
-    imgs = [render(s, badge=s >= (24 if setup else 40), setup=setup) for s in sizes]
+    imgs = [render(s, setup=setup) for s in sizes]
     imgs[-1].save(name + ".ico", sizes=[(s, s) for s in sizes], append_images=imgs[:-1])
     imgs[-1].save(name + "-icon.png")
