@@ -1,4 +1,4 @@
-# SI Screensaver 2.4.0
+# SI Screensaver 2.4.1
 
 A Windows screensaver and digital-signage player. Each monitor shows its own
 web pages full screen in Google Chrome. Monitors with nothing to show get the
@@ -45,7 +45,7 @@ to all** and **Reset pages** help fill the boxes.
 
 **Clock screen**
 - Time: Windows setting, 12-hour or 24-hour; show seconds; show the date.
-- Colour (Pink, White, Cyan, Gold, Green) and size (Small, Medium, Large).
+- Colour (Pink, White, Cyan, Gold, Green: the studio tools' spike-tape colours) and size (Small, Medium, Large).
 - *Weather for*: a city name, e.g. `Portland` or `Portland, Oregon`. Shows the
   current temperature and conditions, updated every 15 minutes. Uses the free
   Open-Meteo service (no account or key). Leave empty for no weather.
@@ -127,7 +127,7 @@ Signed builds are made automatically by GitHub Actions
 Trusted Signing). Each push to `main` builds on Windows, signs
 `SIScreensaver.scr`, builds the installer around the signed copy, signs the
 installer, checks both signatures and uploads them as a build artifact
-(Actions tab > latest run > Artifacts). Pushing a tag such as `v2.4.0` also
+(Actions tab > latest run > Artifacts). Pushing a tag such as `v2.4.1` also
 publishes them as a GitHub Release.
 
 Until signing is set up, the workflow skips the signing steps and produces
@@ -164,7 +164,7 @@ unsigned builds (artifact name ends in `-unsigned`).
      `https://eus.codesigning.azure.net/`), `ARTIFACT_SIGNING_ACCOUNT`
      (account name), `ARTIFACT_SIGNING_PROFILE` (certificate profile name)
 8. **Run it.** Actions tab > Build and sign > Run workflow (or push a tag
-   like `v2.4.0` for a release). The artifact name ends in `-signed`.
+   like `v2.4.1` for a release). The artifact name ends in `-signed`.
 
 ### What signing does and doesn't do
 - Windows shows the verified publisher name instead of "Unknown publisher",
@@ -201,4 +201,4 @@ Windows (MSYS2 MINGW64 shell, `pacman -S mingw-w64-x86_64-gcc`):
 
     CC=gcc RC=windres ./build.sh
 
-`make_icon.py` (needs Pillow) redraws both icons.
+`make_icon.py` (needs Pillow) redraws both icons: Recital Show Player's navy tile and spike-tape strips (the icon family of all the studio tools), with a crescent moon for the screensaver and a download badge for the installer.

@@ -39,7 +39,7 @@
 #include <math.h>
 
 #define APP_NAME       L"SI Screensaver"
-#define APP_VERSION    L"2.4.0"
+#define APP_VERSION    L"2.4.1"
 #define BUILTIN_URL    L"https://www.dancersinc.com/signage-display/"
 #define OLD_REG_KEY    L"Software\\SI Screensaver"
 #define RUN_KEY        L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -800,9 +800,10 @@ static DWORD WINAPI background_thread(LPVOID p)
 
 #define CLOCK_TIMER 1
 
+/* Clock colours: the spike-tape colours of Recital Show Player and the other studio tools. */
 static const COLORREF ACCENTS[] = {
-    RGB(236, 150, 200), RGB(235, 235, 235), RGB(120, 220, 240),
-    RGB(240, 200, 90),  RGB(130, 230, 150),
+    RGB(232, 80, 138),  RGB(233, 236, 245), RGB(25, 167, 188),
+    RGB(242, 194, 0),   RGB(69, 168, 82),
 };
 static const int SIZE_PCT[] = { 8, 12, 16 };
 
@@ -1115,7 +1116,7 @@ static LRESULT CALLBACK ident_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         HDC dc = BeginPaint(h, &ps);
         RECT r;
         GetClientRect(h, &r);
-        HBRUSH bg = CreateSolidBrush(RGB(124, 45, 170));
+        HBRUSH bg = CreateSolidBrush(RGB(22, 26, 37));   /* Show Player panel colour */
         FillRect(dc, &r, bg);
         DeleteObject(bg);
         wchar_t txt[8];
@@ -1123,7 +1124,7 @@ static LRESULT CALLBACK ident_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         HFONT f = big_font((r.bottom - r.top) * 7 / 10);
         HGDIOBJ old = SelectObject(dc, f);
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(255, 255, 255));
+        SetTextColor(dc, RGB(233, 236, 245));
         DrawTextW(dc, txt, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         SelectObject(dc, old);
         DeleteObject(f);
