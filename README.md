@@ -1,4 +1,4 @@
-# SI Screensaver 2.3.2
+# SI Screensaver 2.4.1
 
 A Windows screensaver and digital-signage player. Each monitor shows its own
 web pages full screen in Google Chrome. Monitors with nothing to show get the
@@ -61,20 +61,26 @@ to all** and **Reset pages** help fill the boxes.
 - *Shared settings*: see below.
 
 ## Recovery
-- **A page fails to load** (internet down, site down): that monitor shows the
-  clock with "Reconnecting…". It checks every 15 seconds and puts the page back
-  as soon as the site answers.
+- **A page fails to load** (internet down, site down): if another page is
+  already showing, it stays up and the failed page is tried again later.
+  Otherwise that monitor shows the clock with "Reconnecting…", tries again
+  every 15 seconds and puts the page back as soon as it loads.
+- **A page freezes or crashes** ("Aw, Snap!"): each page is checked every 10
+  seconds. If it stops answering twice in a row, it's loaded again.
 - **Chrome crashes or is closed**: it's restarted on that monitor within a few
   seconds (waiting longer each time if it keeps closing right away).
 - **A Chrome left over from an earlier run** using the screensaver's profile is
   closed before starting, so it can't take over the new window.
 - **Chrome's control port can't be used** (for example blocked by a company
   policy): after 10 seconds each monitor simply shows its first page, without
-  rotation or recovery.
+  rotation or recovery. If only the WebSocket part is blocked, pages still
+  rotate and reload, but switch after a fixed 6 seconds and frozen pages
+  aren't detected.
 - **Chrome isn't installed**: every monitor shows the clock.
 
-New pages and reloads load in the background and switch over when ready, so
-the screen doesn't flash white.
+New pages and reloads load in the background and switch over as soon as
+they have finished loading (up to 30 seconds for slow sites), so the screen
+doesn't flash white or show a half-drawn page.
 
 ## Shared settings for several PCs
 1. Set up one PC the way you want, then click **Export…** in Settings and save
@@ -121,7 +127,7 @@ Signed builds are made automatically by GitHub Actions
 Trusted Signing). Each push to `main` builds on Windows, signs
 `SIScreensaver.scr`, builds the installer around the signed copy, signs the
 installer, checks both signatures and uploads them as a build artifact
-(Actions tab > latest run > Artifacts). Pushing a tag such as `v2.3.1` also
+(Actions tab > latest run > Artifacts). Pushing a tag such as `v2.4.1` also
 publishes them as a GitHub Release.
 
 Until signing is set up, the workflow skips the signing steps and produces
@@ -158,7 +164,7 @@ unsigned builds (artifact name ends in `-unsigned`).
      `https://eus.codesigning.azure.net/`), `ARTIFACT_SIGNING_ACCOUNT`
      (account name), `ARTIFACT_SIGNING_PROFILE` (certificate profile name)
 8. **Run it.** Actions tab > Build and sign > Run workflow (or push a tag
-   like `v2.3.1` for a release). The artifact name ends in `-signed`.
+   like `v2.4.1` for a release). The artifact name ends in `-signed`.
 
 ### What signing does and doesn't do
 - Windows shows the verified publisher name instead of "Unknown publisher",
@@ -177,8 +183,11 @@ useful with a self-made test certificate.
 ## Technical notes
 - Chrome is controlled through its DevTools endpoints on `127.0.0.1`
   (ports 39222 and up, one per monitor), reachable only from this PC and only
-  for the screensaver's own Chrome profiles. That's how pages rotate, reload
-  and recover.
+  for the screensaver's own Chrome profiles. The HTTP endpoints (`/json/...`)
+  open, switch and close tabs. A short DevTools Protocol conversation over a
+  WebSocket (Windows' built-in WinHTTP WebSocket support, so no extra
+  libraries) asks each page whether it has finished loading, whether it is
+  Chrome's error page, and whether it still responds.
 - The DPI-aware screensaver places each Chrome window on its monitor and keeps
   checking for 20 seconds after launch.
 

@@ -21,7 +21,7 @@
 #include <wchar.h>
 
 #define APP_NAME     L"SI Screensaver"
-#define VERSION      L"2.3.2"
+#define VERSION      L"2.4.1"
 #define PUBLISHER    L"StreamingIdiot"
 #define IDI_SETUP    100
 #define IDR_SCR      200

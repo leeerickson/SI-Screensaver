@@ -16,7 +16,9 @@
  *
  * Each Chrome window is driven through Chrome's DevTools HTTP endpoints on
  * 127.0.0.1 (/json/list, /json/new, /json/activate, /json/close). That is
- * how pages rotate, reload without flashing, and recover from errors.
+ * how pages rotate, reload without flashing, and recover from errors. A
+ * DevTools Protocol WebSocket (WinHTTP) asks each page whether it has
+ * loaded, failed, or stopped responding.
  */
 #define WIN32_LEAN_AND_MEAN
 #define _WIN32_WINNT 0x0A00
@@ -37,7 +39,7 @@
 #include <math.h>
 
 #define APP_NAME       L"SI Screensaver"
-#define APP_VERSION    L"2.3.2"
+#define APP_VERSION    L"2.4.1"
 #define BUILTIN_URL    L"https://www.dancersinc.com/signage-display/"
 #define OLD_REG_KEY    L"Software\\SI Screensaver"
 #define RUN_KEY        L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -1625,13 +1627,201 @@ static BOOL sleep_unless_quit(DWORD ms, volatile LONG *stop)
     return TRUE;
 }
 
-/* Load `url` in a new tab behind the current one, give it time to load,
- * then switch to it and close the old tabs. No white flash. */
-static BOOL cdp_show(int port, const wchar_t *url, volatile LONG *stop)
+/* ------------------------------------------------------------------ */
+/* Chrome DevTools Protocol over WebSocket                             */
+/* ------------------------------------------------------------------ */
+/* The /json endpoints above open, switch and close tabs. To look inside a
+ * tab (has it finished loading? is it Chrome's error page? is it frozen or
+ * crashed?) we speak the DevTools Protocol to it over a WebSocket, the same
+ * protocol libraries such as chrome-remote-interface use. Windows' own
+ * WinHTTP does the WebSocket part, so no extra code or DLL is needed.
+ * One short connection per question keeps it simple and survives Chrome
+ * restarts. If the WebSocket can't be used, callers fall back to the old
+ * behaviour. */
+
+typedef struct {
+    HINTERNET     s, c, ws;
+    HANDLE        timer;
+    volatile LONG closed;
+    int           next_id;
+} Cdp;
+
+static void ws_close_handles(Cdp *k)
+{
+    if (InterlockedExchange(&k->closed, 1)) return;
+    if (k->ws) WinHttpCloseHandle(k->ws);
+    if (k->c) WinHttpCloseHandle(k->c);
+    if (k->s) WinHttpCloseHandle(k->s);
+}
+
+/* Safety net: WinHTTP's WebSocket receive may not honour timeouts on every
+ * Windows version, so a timer closes the connection, which ends any
+ * receive still waiting. */
+static VOID CALLBACK ws_watchdog(PVOID p, BOOLEAN fired)
+{
+    (void)fired;
+    ws_close_handles((Cdp *)p);
+}
+
+static void cdp_ws_close(Cdp *k)
+{
+    if (k->timer) {
+        DeleteTimerQueueTimer(NULL, k->timer, INVALID_HANDLE_VALUE); /* waits for callback */
+        k->timer = NULL;
+    }
+    if (!k->closed && k->ws)
+        WinHttpWebSocketClose(k->ws, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, NULL, 0);
+    ws_close_handles(k);
+}
+
+/* Connect to one tab. `max_ms` bounds the whole conversation. */
+static BOOL cdp_ws_open(Cdp *k, int port, const char *tab_id, DWORD max_ms)
+{
+    memset(k, 0, sizeof *k);
+    k->next_id = 1;
+    DWORD to = 5000;
+    k->s = WinHttpOpen(L"SI-Screensaver/" APP_VERSION, WINHTTP_ACCESS_TYPE_NO_PROXY,
+                       WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!k->s) { k->closed = 1; return FALSE; }
+    WinHttpSetTimeouts(k->s, to, to, to, to);
+    k->c = WinHttpConnect(k->s, L"127.0.0.1", (INTERNET_PORT)port, 0);
+    wchar_t path[128];
+    swprintf(path, 128, L"/devtools/page/%hs", tab_id);
+    HINTERNET r = k->c ? WinHttpOpenRequest(k->c, L"GET", path, NULL, WINHTTP_NO_REFERER,
+                                            WINHTTP_DEFAULT_ACCEPT_TYPES, 0) : NULL;
+    BOOL ok = r && WinHttpSetOption(r, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, NULL, 0) &&
+              WinHttpSetOption(r, WINHTTP_OPTION_RECEIVE_TIMEOUT, &to, sizeof to) &&
+              WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                                 WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+              WinHttpReceiveResponse(r, NULL);
+    if (ok) {
+        DWORD code = 0, sz = sizeof code;
+        WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                            WINHTTP_HEADER_NAME_BY_INDEX, &code, &sz, WINHTTP_NO_HEADER_INDEX);
+        ok = code == 101 && (k->ws = WinHttpWebSocketCompleteUpgrade(r, 0)) != NULL;
+    }
+    if (r) WinHttpCloseHandle(r);
+    if (!ok) { ws_close_handles(k); return FALSE; }
+    WinHttpSetOption(k->ws, WINHTTP_OPTION_RECEIVE_TIMEOUT, &to, sizeof to);
+    if (!CreateTimerQueueTimer(&k->timer, NULL, ws_watchdog, k, max_ms, 0,
+                               WT_EXECUTEONLYONCE))
+        k->timer = NULL;
+    return TRUE;
+}
+
+/* Send one command and wait for its answer (events are skipped; we enable
+ * no domains, so there shouldn't be any). Returns a malloc'd JSON reply the
+ * caller frees, or NULL on timeout or a broken connection. */
+static char *cdp_ws_call(Cdp *k, const char *method, const char *params)
+{
+    if (k->closed) return NULL;
+    int id = k->next_id++;
+    size_t n = strlen(method) + strlen(params) + 64;
+    char *msg = malloc(n);
+    int len = snprintf(msg, n, "{\"id\":%d,\"method\":\"%s\",\"params\":%s}", id, method, params);
+    DWORD e = WinHttpWebSocketSend(k->ws, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, msg, len);
+    free(msg);
+    if (e != NO_ERROR) return NULL;
+
+    size_t cap = 16384, got = 0;
+    char *buf = malloc(cap);
+    for (;;) {
+        if (cap - got < 4096) {
+            if (cap >= (16u << 20)) { free(buf); return NULL; }
+            cap *= 2;
+            buf = realloc(buf, cap);
+        }
+        DWORD rd = 0;
+        WINHTTP_WEB_SOCKET_BUFFER_TYPE type;
+        if (k->closed ||
+            WinHttpWebSocketReceive(k->ws, buf + got, (DWORD)(cap - got - 1), &rd, &type) != NO_ERROR ||
+            type == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) {
+            free(buf);
+            return NULL;
+        }
+        got += rd;
+        if (type == WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE ||
+            type == WINHTTP_WEB_SOCKET_BINARY_FRAGMENT_BUFFER_TYPE)
+            continue;
+        buf[got] = 0;
+        double rid;
+        /* Replies start with their id; events start with "method". */
+        if (strncmp(buf, "{\"id\":", 6) == 0 && json_num(buf, "id", &rid) && (int)rid == id)
+            return buf;
+        got = 0;
+    }
+}
+
+/* Ask the page for document.readyState and its real address. Chrome's
+ * error page reports chrome-error://, unlike /json/list, which keeps
+ * showing the address that failed. */
+typedef enum { PAGE_UNKNOWN, PAGE_LOADING, PAGE_READY, PAGE_ERROR, PAGE_HUNG } PageState;
+
+static PageState cdp_page_state_k(Cdp *k)
+{
+    char *r = cdp_ws_call(k, "Runtime.evaluate",
+        "{\"expression\":\"document.readyState+' '+location.href\",\"returnByValue\":true,"
+        "\"timeout\":4000}");
+    if (!r) return PAGE_HUNG;          /* connected, but the page didn't answer */
+    /* An answer without a value: usually no document yet (still starting
+     * to load); a crashed tab says so in the error. */
+    PageState st = strstr(r, "rash") ? PAGE_HUNG : PAGE_LOADING;
+    const char *res = strstr(r, "\"result\"");
+    char val[512] = "";
+    if (res && json_str(res, "value", val, sizeof val)) {
+        const char *href = strchr(val, ' ');
+        href = href ? href + 1 : "";
+        if (strncmp(href, "chrome-error:", 13) == 0) st = PAGE_ERROR;
+        /* A new tab is an empty about:blank ("complete") until the real
+         * page starts arriving. */
+        else if (strncmp(href, "about:blank", 11) == 0) st = PAGE_LOADING;
+        else if (strncmp(val, "complete ", 9) == 0) st = PAGE_READY;
+        else st = PAGE_LOADING;
+    }
+    free(r);
+    return st;
+}
+
+static PageState cdp_page_state(int port, const char *tab_id)
+{
+    Cdp k;
+    if (!cdp_ws_open(&k, port, tab_id, 12000)) return PAGE_UNKNOWN;
+    PageState st = cdp_page_state_k(&k);
+    cdp_ws_close(&k);
+    return st;
+}
+
+/* Wait until a background tab has finished loading (or failed), up to
+ * max_ms. Returns PAGE_UNKNOWN if the WebSocket can't be used. */
+static PageState cdp_wait_loaded(int port, const char *tab_id, DWORD max_ms, volatile LONG *stop)
+{
+    Cdp k;
+    if (!cdp_ws_open(&k, port, tab_id, max_ms + 10000)) return PAGE_UNKNOWN;
+    DWORD t0 = GetTickCount();
+    PageState st = PAGE_LOADING;
+    int hung = 0;
+    while (!g_quit && !*stop && GetTickCount() - t0 < max_ms) {
+        st = cdp_page_state_k(&k);
+        if (st == PAGE_READY || st == PAGE_ERROR) break;
+        if (st == PAGE_HUNG && ++hung >= 2) break;
+        if (st != PAGE_HUNG) hung = 0;
+        Sleep(250);
+    }
+    cdp_ws_close(&k);
+    return st;
+}
+
+/* Load `url` in a new tab behind the current one, wait until it has
+ * finished loading, then switch to it and close the old tabs. No white
+ * flash. If the page fails to load, the new tab is closed and the old page
+ * stays. Without the WebSocket it waits a fixed 6 seconds, as before. */
+enum { SHOW_OK, SHOW_NO_CONTROL, SHOW_FAILED };
+
+static int cdp_show(int port, const wchar_t *url, volatile LONG *stop)
 {
     Tab *old = malloc(sizeof(Tab) * 8);
     int nold = cdp_tabs(port, old, 8);
-    if (nold < 0) { free(old); return FALSE; }
+    if (nold < 0) { free(old); return SHOW_NO_CONTROL; }
 
     wchar_t *enc = malloc(URL_LEN * 4 * sizeof(wchar_t));
     wchar_t *path = malloc((URL_LEN * 4 + 16) * sizeof(wchar_t));
@@ -1647,19 +1837,37 @@ static BOOL cdp_show(int port, const wchar_t *url, volatile LONG *stop)
         log_msg("port %d: opening %s failed (HTTP %d)", port, U(url), st);
         free(b);
         free(old);
-        return FALSE;
+        return SHOW_NO_CONTROL;
     }
     log_msg("port %d: loading %s", port, U(url));
     free(b);
 
     if (nold > 0) cdp_tab_cmd(port, "activate", old[0].id);
-    sleep_unless_quit(6000, stop);
+    DWORD t0 = GetTickCount();
+    PageState ps = cdp_wait_loaded(port, newid, 30000, stop);
+    if (ps == PAGE_UNKNOWN) {
+        sleep_unless_quit(6000, stop);
+    } else {
+        DWORD took = GetTickCount() - t0;
+        if (ps == PAGE_ERROR) {
+            log_msg("port %d: %s failed to load", port, U(url));
+            cdp_tab_cmd(port, "close", newid);
+            free(old);
+            return SHOW_FAILED;
+        }
+        if (ps == PAGE_READY)
+            log_msg("port %d: loaded in %.1f s", port, took / 1000.0);
+        else
+            log_msg("port %d: still loading after %.0f s, showing it anyway", port, took / 1000.0);
+        /* Give scripts, web fonts and images a moment to draw. */
+        if (ps == PAGE_READY) sleep_unless_quit(1000, stop);
+    }
     cdp_tab_cmd(port, "activate", newid);
     Sleep(300);
     for (int i = 0; i < nold; i++)
         if (strcmp(old[i].id, newid) != 0) cdp_tab_cmd(port, "close", old[i].id);
     free(old);
-    return TRUE;
+    return SHOW_OK;
 }
 
 static BOOL site_reachable(const wchar_t *url)
@@ -1874,12 +2082,17 @@ static void url_host(const char *url, char *out, size_t n)
     out[o] = 0;
 }
 
-/* Did this tab fail to load? Chrome's error page keeps the page's address
- * but its title becomes the bare host name. A page that really has no title
- * at the site root looks the same, so confirm the site is unreachable. */
-static BOOL tab_failed(const Tab *t, const wchar_t *item_url, DWORD *last_check, BOOL *last_result)
+/* Did this tab fail to load? `state` is what the page itself reported over
+ * the WebSocket; that is definite. Without it, fall back to a guess: Chrome's
+ * error page keeps the page's address but its title becomes the bare host
+ * name. A page that really has no title at the site root looks the same, so
+ * confirm the site is unreachable. */
+static BOOL tab_failed(const Tab *t, PageState state, const wchar_t *item_url,
+                       DWORD *last_check, BOOL *last_result)
 {
     if (strncmp(t->url, "chrome-error://", 15) == 0) return TRUE;
+    if (state == PAGE_ERROR) return TRUE;
+    if (state == PAGE_READY || state == PAGE_LOADING) return FALSE;
     char host[256];
     url_host(t->url, host, sizeof host);
     if (!host[0] || _stricmp(host, t->title) != 0) return FALSE;
@@ -1896,8 +2109,12 @@ static DWORD WINAPI display_thread(LPVOID p)
     Display *d = p;
     int cur = -1, last_nt = -99;
     DWORD shown_at = 0, loaded_at = 0, last_retry = 0, seen_launch = d->launch_tick;
-    DWORD fail_check = 0;
-    BOOL fail_result = FALSE, offline = FALSE;
+    DWORD fail_check = 0, health_at = 0, hold_until = 0;
+    BOOL fail_result = FALSE, offline = FALSE, load_failed = FALSE;
+    PageState health = PAGE_UNKNOWN;
+    char health_id[64] = "";
+    int hung = 0;
+    BOOL ws_noted = FALSE;
 
     while (!g_quit && !d->stop) {
         if (!sleep_unless_quit(1000, &d->stop)) break;
@@ -1908,7 +2125,10 @@ static DWORD WINAPI display_thread(LPVOID p)
             seen_launch = d->launch_tick;
             cur = -1;
             offline = FALSE;
+            load_failed = FALSE;
             fail_check = 0;
+            health_id[0] = 0;
+            hung = 0;
         }
 
         int active[MAX_ITEMS], na = 0;
@@ -1944,9 +2164,38 @@ static DWORD WINAPI display_thread(LPVOID p)
         Tab *t = nt > 0 ? &tabs[0] : NULL;
         BOOL blank = !t || !t->url[0] || strcmp(t->url, "about:blank") == 0;
 
+        /* Ask the page how it is doing every 10 seconds, and straight away
+         * when a different tab is showing. */
+        if (t && !blank && (strcmp(health_id, t->id) != 0 || now - health_at >= 10000)) {
+            if (strcmp(health_id, t->id) != 0) hung = 0;
+            health = cdp_page_state(d->port, t->id);
+            health_at = GetTickCount();
+            snprintf(health_id, sizeof health_id, "%s", t->id);
+            hung = health == PAGE_HUNG ? hung + 1 : 0;
+            if (health == PAGE_UNKNOWN && !ws_noted) {
+                ws_noted = TRUE;
+                log_msg("monitor %d: can't look inside pages (DevTools WebSocket not "
+                        "answering); using basic control", d->idx + 1);
+            }
+        }
+        PageState state = (t && strcmp(health_id, t->id) == 0) ? health : PAGE_UNKNOWN;
+
+        /* Frozen or crashed page ("Aw, Snap!"): load it again in a fresh tab
+         * once it has failed to answer twice in a row (about 20 seconds). */
+        if (t && !blank && hung >= 2) {
+            log_msg("monitor %d: page not responding, reloading: %s", d->idx + 1, t->url);
+            hung = 0;
+            health_id[0] = 0;
+            if (cdp_show(d->port, d->items[want].url, &d->stop) == SHOW_OK) {
+                if (cur < 0) cur = want;
+                shown_at = loaded_at = GetTickCount();
+            }
+            continue;
+        }
+
         /* Page failed (no internet, site down): clock with "Reconnecting..."
          * and try again every 15 seconds. */
-        if (t && !blank && tab_failed(t, d->items[want].url, &fail_check, &fail_result)) {
+        if (t && !blank && tab_failed(t, state, d->items[want].url, &fail_check, &fail_result)) {
             if (!offline) {
                 offline = TRUE;
                 last_retry = now;
@@ -1988,10 +2237,38 @@ static DWORD WINAPI display_thread(LPVOID p)
             now - loaded_at >= (DWORD)g_cfg.reload_mins * 60000)
             load = TRUE;
 
-        if (load && cdp_show(d->port, d->items[want].url, &d->stop)) {
-            cur = want;
-            shown_at = loaded_at = GetTickCount();
-            blank = FALSE;
+        if (!load) load_failed = FALSE;
+
+        /* A page that failed to load with nothing usable behind it waits
+         * 15 seconds before the next try, showing "Reconnecting...". */
+        if (load && load_failed && (LONG)(now - hold_until) < 0) {
+            set_overlay(d, OV_RECONNECT);
+            continue;
+        }
+
+        if (load) {
+            int r = cdp_show(d->port, d->items[want].url, &d->stop);
+            if (r == SHOW_OK) {
+                cur = want;
+                shown_at = loaded_at = GetTickCount();
+                blank = FALSE;
+                if (load_failed) log_msg("monitor %d: page is back", d->idx + 1);
+                load_failed = FALSE;
+            } else if (r == SHOW_FAILED) {
+                if (blank || !cur_active) {
+                    /* Nothing good to fall back on. */
+                    if (!load_failed)
+                        log_msg("monitor %d: page failed to load: %s", d->idx + 1,
+                                U(d->items[want].url));
+                    load_failed = TRUE;
+                    hold_until = GetTickCount() + 15000;
+                    set_overlay(d, OV_RECONNECT);
+                    continue;
+                }
+                /* The current page is fine: keep it and try again at the
+                 * next rotation or reload. */
+                shown_at = loaded_at = GetTickCount();
+            }
         }
         set_overlay(d, blank ? OV_CLOCK : OV_HIDE);
     }
