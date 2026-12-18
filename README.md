@@ -1,4 +1,4 @@
-# SI Screensaver 2.4.1
+# SI Screensaver 2.4.2
 
 A Windows screensaver and digital-signage player. Each monitor shows its own
 web pages full screen in Google Chrome. Monitors with nothing to show get the

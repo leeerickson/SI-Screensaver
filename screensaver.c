@@ -39,7 +39,7 @@
 #include <math.h>
 
 #define APP_NAME       L"SI Screensaver"
-#define APP_VERSION    L"2.4.1"
+#define APP_VERSION    L"2.4.2"
 #define BUILTIN_URL    L"https://www.dancersinc.com/signage-display/"
 #define OLD_REG_KEY    L"Software\\SI Screensaver"
 #define RUN_KEY        L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"

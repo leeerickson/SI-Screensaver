@@ -1,14 +1,16 @@
 # Draws the SI Screensaver icons and writes SIScreensaver.ico / SIScreensaverSetup.ico (+ -icon.png previews).
-# Same family as the other studio tools: Recital Show Player's navy tile and three spike-tape strips; the
-# screensaver has a white crescent moon where the Show Player has its spotlight dot, and the installer adds
-# a pink download badge.   python3 make_icon.py   (needs Pillow)
+# Same family as the other studio tools (their tools/studio-icons.js): the navy tile and three spike-tape strips,
+# each app leading with its own tape colour and a soft glow of it behind its white mark. The screensaver leads
+# with violet and has a crescent moon; the installer adds a pink download badge. 32 px and under skip the glow.
+#   python3 make_icon.py   (needs Pillow)
 import math
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 S = 1024                      # drawn at 2x the 512 design grid, then scaled down
 K = S / 512
 NAVY, WHITE = (26, 31, 51), (242, 243, 248)
-TAPES = [((92, 142, 248, 58), (244, 194, 0)), ((158, 232, 262, 58), (232, 82, 138)), ((110, 322, 246, 58), (27, 168, 188))]
+VIOLET = (154, 107, 247)
+TAPES = [((92, 142, 248, 58), VIOLET), ((158, 232, 262, 58), (232, 82, 138)), ((110, 322, 246, 58), (27, 168, 188))]
 PINK = (232, 82, 138)
 
 
@@ -29,6 +31,17 @@ def render(size, setup=False):
     d = ImageDraw.Draw(img)
     m = 16 if size > 24 else 4
     d.rounded_rectangle((m * K, m * K, (512 - m) * K, (512 - m) * K), radius=(100 if size > 24 else 80) * K, fill=NAVY)
+    if size > 32:
+        # violet glow behind the moon: a soft disc, blurred
+        g = Image.new("L", (S, S), 0)
+        gd = ImageDraw.Draw(g)
+        gx, gy, gr = 392, 138, 50
+        gd.ellipse(((gx - gr) * K, (gy - gr) * K, (gx + gr) * K, (gy + gr) * K), fill=150)
+        g = g.filter(ImageFilter.GaussianBlur(20 * K))
+        tile = Image.new("L", (S, S), 0)
+        ImageDraw.Draw(tile).rounded_rectangle((m * K, m * K, (512 - m) * K, (512 - m) * K), radius=100 * K, fill=255)
+        from PIL import ImageChops
+        img.paste(Image.new("RGBA", (S, S), VIOLET + (255,)), (0, 0), ImageChops.multiply(g, tile))
     for (x, y, w, h), c in TAPES:
         tape(d, x, y, w, h, c)
     # crescent moon: a white disc with a navy disc taken out of its top right
