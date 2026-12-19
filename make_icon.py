@@ -70,3 +70,34 @@ for name, setup in (("SIScreensaver", False), ("SIScreensaverSetup", True)):
     imgs = [render(s, setup=setup) for s in sizes]
     imgs[-1].save(name + ".ico", sizes=[(s, s) for s in sizes], append_images=imgs[:-1])
     imgs[-1].save(name + "-icon.png")
+
+# Mac: the logo the clock shows (full tile, 1024 px), the app icon (tile on
+# Apple's 824-on-1024 grid with a soft shadow) and the screensaver's thumbnail
+# in System Settings (a small clock screen). Inter is only used for the thumbnail.
+import os
+os.makedirs("mac/Resources", exist_ok=True)
+big = render(1024)
+big.save("mac/Resources/logo.png")
+icon = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+tile = big.resize((824, 824), Image.LANCZOS)
+shadow = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+shadow.paste((0, 0, 0, 110), (100, 112), tile.split()[3])
+shadow = shadow.filter(ImageFilter.GaussianBlur(14))
+icon.alpha_composite(shadow)
+icon.alpha_composite(tile, (100, 100))
+icon.save("mac/Resources/AppIcon.png")
+try:
+    from PIL import ImageFont
+    for scale, name in ((1, "thumbnail.png"), (2, "thumbnail@2x.png")):
+        W, H = 90 * scale, 58 * scale
+        t = Image.new("RGB", (W, H), (0, 0, 0))
+        lg = render(256).resize((22 * scale, 22 * scale), Image.LANCZOS)
+        t.paste(lg, (8 * scale, 18 * scale), lg)
+        d = ImageDraw.Draw(t)
+        f1 = ImageFont.truetype("/usr/share/fonts/opentype/inter/Inter-SemiBold.otf", 17 * scale)
+        f2 = ImageFont.truetype("/usr/share/fonts/opentype/inter/Inter-Regular.otf", 6 * scale)
+        d.text((34 * scale, 15 * scale), "3:42", font=f1, fill=(255, 255, 255))
+        d.text((34 * scale, 35 * scale), "Saturday", font=f2, fill=(232, 80, 138))
+        t.save("mac/Resources/" + name)
+except OSError:
+    print("Inter not found: thumbnails not redrawn")

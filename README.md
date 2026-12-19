@@ -6,6 +6,8 @@ SI logo with the time, date, weather and a message bouncing around the screen.
 
 Default page: https://www.dancersinc.com/signage-display/
 
+Also for Mac (2.5.0): see [Mac version](#mac-version) below.
+
 ## Install
 1. Copy `SI Screensaver Setup.exe` to the Windows PC. Google Chrome must be
    installed. No admin rights are needed.
@@ -179,6 +181,53 @@ unsigned builds (artifact name ends in `-unsigned`).
 certificates are no longer issued as `.pfx` files (since June 2023 their
 keys must stay on a hardware token or in a cloud service), so this is only
 useful with a self-made test certificate.
+
+## Mac version
+`mac/` holds the Mac version (2.5.0): the same pages per monitor, rotation,
+time ranges, background loading, recovery, clock screen, weather, message,
+logo, shared settings and log. It is Objective-C with Apple's own frameworks
+(WebKit shows the pages, so Chrome isn't needed on a Mac).
+
+**Download:** Actions tab > *Mac build* > latest run > Artifacts >
+`SI-Screensaver-mac-…` (the `.dmg`). Pushing a tag such as `v2.5.0` also adds
+the `.dmg` to that GitHub Release. Universal (Apple silicon and Intel),
+macOS 11 or later.
+
+The disk image holds two things:
+- **SI Screensaver.saver**: double-click it to install the screensaver, then
+  choose it in System Settings > Screen Saver and click **Options…** to set
+  the pages. It closes when the mouse moves or a key is pressed.
+- **SI Screensaver.app**: Settings, **Start signage now** (full screen on
+  every monitor, Ctrl+Shift+Q closes it), **Start as full-screen signage when
+  you log in** (keeps the display awake, closes only with Ctrl+Shift+Q),
+  **Install screensaver…**, and *Close when* like on Windows.
+
+Differences from Windows:
+- macOS runs screensavers in a sealed-off area, so the screensaver and the
+  app each keep their own settings (Options… and the app's Settings). Use
+  Export / Import, or point both at the same shared settings web address.
+  Settings files move freely between Windows and Mac.
+- Files: `~/Library/Application Support/SI Screensaver/` for the app;
+  `~/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/Library/Application Support/SI Screensaver/`
+  for the screensaver. **View log** in either Settings window shows its log.
+- Start at login is a launch agent:
+  `~/Library/LaunchAgents/com.streamingidiot.siscreensaver.signage.plist`.
+- Frozen pages are found the same way (no answer twice in a row, about 20 s)
+  and reloaded; a crashed page is reloaded straight away.
+
+**Signing.** Until Apple signing is set up the build is signed ad hoc: macOS
+asks for confirmation the first time (System Settings > Privacy & Security >
+**Open Anyway**). To sign and notarize, add to the repo's Actions settings
+the variable `APPLE_TEAM_ID` and the secrets `CSC_LINK` (base64 of the
+*Developer ID Application* `.p12`), `CSC_KEY_PASSWORD`, `APPLE_API_KEY` (the
+text of the App Store Connect `.p8` key), `APPLE_API_KEY_ID` and
+`APPLE_API_ISSUER`; the next run signs, notarizes and staples the `.dmg`.
+
+**Build it yourself** on a Mac with the Xcode command line tools:
+`mac/build.sh` (outputs in `mac/build/`). Every push runs the build and a
+self-test on GitHub's Mac runners (settings files, the clock, the Settings
+window, a live page, an unreachable page showing "Reconnecting…", and loading
+the `.saver` like System Settings does) and uploads screenshots of them.
 
 ## Technical notes
 - Chrome is controlled through its DevTools endpoints on `127.0.0.1`

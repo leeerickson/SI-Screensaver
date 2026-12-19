@@ -2,3 +2,4 @@
 *.zip
 *.signed
 *.pfx
+mac/build/
