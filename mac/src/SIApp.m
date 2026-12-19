@@ -363,7 +363,8 @@ static void spin(double secs, BOOL (^until)(void))
     SISettingsController *s = [[SISettingsController alloc] initForScreenSaver:NO];
     [s.window orderFrontRegardless];
     spin(0.5, nil);
-    NSView *content = s.window.contentView;
+    // The window's frame view, so the dark background is in the picture too.
+    NSView *content = s.window.contentView.superview ?: s.window.contentView;
     NSBitmapImageRep *rep = [content bitmapImageRepForCachingDisplayInRect:content.bounds];
     [content cacheDisplayInRect:content.bounds toBitmapImageRep:rep];
     if (!save_png(rep, [dir stringByAppendingPathComponent:@"settings.png"])) failures++;
