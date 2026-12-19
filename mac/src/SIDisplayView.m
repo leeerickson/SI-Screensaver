@@ -30,7 +30,7 @@ static NSString *const kMuteScript =
 @property NSInteger cur;                         // item on screen, -1 = none
 @property CFTimeInterval shownAt, loadedAt, holdUntil, healthAt;
 @property BOOL loadFailed, running;
-@property int overlay;
+@property (nonatomic) int overlay;
 // The page loading in the background.
 @property (weak) WKWebView *pendingWeb;
 @property (strong) WKNavigation *pendingNav;
