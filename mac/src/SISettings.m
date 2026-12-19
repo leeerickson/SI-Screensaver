@@ -185,11 +185,12 @@ static NSColor *rgb(int r, int g, int b) { return [NSColor colorWithSRGBRed:r / 
     self.message.placeholderString = @"e.g. Welcome to Dancers Inc";
     gy += 32;
     [self label:@"Logo image" x:x y:gy w:84];
-    self.logo = [self field:x + 86 y:gy w:IW - 316];
+    CGFloat right = P + IW - 14;      // inner right edge of the groups
+    self.logo = [self field:x + 86 y:gy w:right - 216 - 8 - (x + 86)];
     self.logo.editable = NO;
     self.logo.placeholderString = @"SI logo";
-    [self button:@"Browse\u2026" x:IW - 216 y:gy w:100 action:@selector(browseLogo:)];
-    [self button:@"Use SI logo" x:IW - 112 y:gy w:110 action:@selector(clearLogo:)];
+    [self button:@"Browse\u2026" x:right - 216 y:gy w:100 action:@selector(browseLogo:)];
+    [self button:@"Use SI logo" x:right - 110 y:gy w:110 action:@selector(clearLogo:)];
     y += 156 + 10;
 
     // Behaviour
@@ -212,10 +213,10 @@ static NSColor *rgb(int r, int g, int b) { return [NSColor colorWithSRGBRed:r / 
         gy += 30;
     }
     [self label:@"Shared settings" x:x y:gy w:110];
-    self.shared = [self field:x + 112 y:gy w:IW - 360];
+    self.shared = [self field:x + 112 y:gy w:right - 226 - 8 - (x + 112)];
     self.shared.placeholderString = @"https://example.com/si-settings.ini or a file path";
-    [self button:@"Export\u2026" x:IW - 234 y:gy w:110 action:@selector(exportSettings:)];
-    [self button:@"Import\u2026" x:IW - 120 y:gy w:110 action:@selector(importSettings:)];
+    [self button:@"Export\u2026" x:right - 226 y:gy w:110 action:@selector(exportSettings:)];
+    [self button:@"Import\u2026" x:right - 110 y:gy w:110 action:@selector(importSettings:)];
     gy += 34;
     if (!inSaver) {
         NSButton *go = [self button:@"Start signage now" x:x y:gy w:170 action:@selector(startSignage:)];
