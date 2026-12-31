@@ -1,0 +1,60 @@
+# Installs the program on a Windows machine with Chrome and checks that it
+# really works: upgrade, page rotation, slow, dead and frozen pages, a Chrome
+# crash, the clock and uninstalling. See tests/windows-smoke.ps1.
+name: Windows smoke test
+
+on:
+  push:
+    branches: ['claude/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [main, dead-first, schedule]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install compiler (MSYS2 UCRT64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Build
+        shell: msys2 {0}
+        run: CC=gcc RC=windres ./build.sh
+
+      - name: Get the 2.3.1 release, to upgrade from
+        if: matrix.scenario == 'main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v2.3.1 -p '*.exe' -O old.exe
+
+      - name: Install, run and uninstall
+        shell: pwsh
+        run: >
+          ./tests/windows-smoke.ps1 -Setup 'SI Screensaver Setup.exe' -Scenario ${{ matrix.scenario }}
+          -OldSetup '${{ matrix.scenario == 'main' && 'old.exe' || '' }}'
+
+      - name: Screenshots
+        if: always()
+        shell: pwsh
+        run: |
+          Write-Host 'BEGIN SHOTS'
+          Get-ChildItem shots -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "FILE $($_.Name)"
+            Write-Host ([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName), 'InsertLineBreaks'))
+          }
+          Write-Host 'END SHOTS'

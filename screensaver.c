@@ -39,7 +39,7 @@
 #include <math.h>
 
 #define APP_NAME       L"SI Screensaver"
-#define APP_VERSION    L"2.4.2"
+#define APP_VERSION    L"2.4.3"
 #define BUILTIN_URL    L"https://www.dancersinc.com/signage-display/"
 #define OLD_REG_KEY    L"Software\\SI Screensaver"
 #define RUN_KEY        L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -2104,10 +2104,20 @@ static BOOL tab_failed(const Tab *t, PageState state, const wchar_t *item_url,
 }
 
 /* One thread per Chrome monitor: rotation, schedules, reloads, recovery. */
+/* The page after `k` in the list of pages scheduled now, going round. */
+static int next_active(const int *active, int na, int k)
+{
+    for (int a = 0; a < na; a++)
+        if (active[a] > k) return active[a];
+    return active[0];
+}
+
 static DWORD WINAPI display_thread(LPVOID p)
 {
     Display *d = p;
     int cur = -1, last_nt = -99;
+    int tried = -1;        /* last page that failed to load: go on after it */
+    BOOL adopt = TRUE;     /* the page Chrome started with is active[0] */
     DWORD shown_at = 0, loaded_at = 0, last_retry = 0, seen_launch = d->launch_tick;
     DWORD fail_check = 0, health_at = 0, hold_until = 0;
     BOOL fail_result = FALSE, offline = FALSE, load_failed = FALSE;
@@ -2123,7 +2133,8 @@ static DWORD WINAPI display_thread(LPVOID p)
 
         if (d->launch_tick != seen_launch) {      /* Chrome was restarted */
             seen_launch = d->launch_tick;
-            cur = -1;
+            cur = tried = -1;
+            adopt = TRUE;
             offline = FALSE;
             load_failed = FALSE;
             fail_check = 0;
@@ -2136,7 +2147,8 @@ static DWORD WINAPI display_thread(LPVOID p)
             if (item_active(&d->items[k], nowmin)) active[na++] = k;
         if (na == 0) {                            /* nothing scheduled now */
             set_overlay(d, OV_CLOCK);
-            cur = -1;
+            cur = tried = -1;
+            adopt = FALSE;                        /* what's behind is an old page */
             continue;
         }
 
@@ -2156,17 +2168,18 @@ static DWORD WINAPI display_thread(LPVOID p)
         }
 
         BOOL cur_active = FALSE;
-        int pos = 0;
         for (int a = 0; a < na; a++)
-            if (active[a] == cur) { cur_active = TRUE; pos = a; }
-        int want = cur_active ? cur : active[0];
+            if (active[a] == cur) cur_active = TRUE;
+        int want = cur_active ? cur : tried >= 0 ? next_active(active, na, tried) : active[0];
 
         Tab *t = nt > 0 ? &tabs[0] : NULL;
         BOOL blank = !t || !t->url[0] || strcmp(t->url, "about:blank") == 0;
 
-        /* Ask the page how it is doing every 10 seconds, and straight away
-         * when a different tab is showing. */
-        if (t && !blank && (strcmp(health_id, t->id) != 0 || now - health_at >= 10000)) {
+        /* Ask the page how it is doing every 10 seconds (every second while
+         * it's still loading), and straight away when a different tab is
+         * showing. */
+        if (t && !blank && (strcmp(health_id, t->id) != 0 ||
+                            now - health_at >= (health == PAGE_LOADING ? 1000u : 10000u))) {
             if (strcmp(health_id, t->id) != 0) hung = 0;
             health = cdp_page_state(d->port, t->id);
             health_at = GetTickCount();
@@ -2187,25 +2200,31 @@ static DWORD WINAPI display_thread(LPVOID p)
             hung = 0;
             health_id[0] = 0;
             if (cdp_show(d->port, d->items[want].url, &d->stop) == SHOW_OK) {
-                if (cur < 0) cur = want;
-                shown_at = loaded_at = GetTickCount();
+                loaded_at = GetTickCount();
+                /* Keep its turn going, so a page that always freezes still
+                 * makes way for the next one. */
+                if (cur < 0) { cur = want; shown_at = loaded_at; }
             }
             continue;
         }
 
         /* Page failed (no internet, site down): clock with "Reconnecting..."
-         * and try again every 15 seconds. */
+         * and try again every 15 seconds, going through the other pages too
+         * so one dead page doesn't hold them up. */
         if (t && !blank && tab_failed(t, state, d->items[want].url, &fail_check, &fail_result)) {
             if (!offline) {
                 offline = TRUE;
-                last_retry = now;
+                last_retry = na > 1 ? now - 15000 : now;
                 log_msg("monitor %d: page failed to load: %s", d->idx + 1, t->url);
             }
             set_overlay(d, OV_RECONNECT);
             if (now - last_retry >= 15000) {
                 last_retry = now;
                 fail_check = 0;
-                cdp_show(d->port, d->items[want].url, &d->stop);
+                int k = next_active(active, na, tried >= 0 ? tried : cur_active ? cur : active[0]);
+                int r = cdp_show(d->port, d->items[k].url, &d->stop);
+                if (r == SHOW_OK) { cur = k; tried = -1; }
+                else if (r == SHOW_FAILED) tried = k;
             }
             continue;
         }
@@ -2216,10 +2235,9 @@ static DWORD WINAPI display_thread(LPVOID p)
         }
 
         /* Chrome is already showing a page (its start page): adopt it. */
-        if (cur < 0 && !blank) {
+        if (cur < 0 && !blank && adopt) {
             cur = want = active[0];
             cur_active = TRUE;
-            pos = 0;
             shown_at = loaded_at = now;
         }
 
@@ -2229,7 +2247,8 @@ static DWORD WINAPI display_thread(LPVOID p)
         } else if (na > 1) {
             int secs = d->items[cur].secs ? d->items[cur].secs : g_cfg.rotate_secs;
             if (now - shown_at >= (DWORD)secs * 1000) {
-                want = active[(pos + 1) % na];
+                want = next_active(active, na, tried >= 0 ? tried : cur);
+                if (want == cur) want = next_active(active, na, cur);
                 load = TRUE;
             }
         }
@@ -2250,6 +2269,7 @@ static DWORD WINAPI display_thread(LPVOID p)
             int r = cdp_show(d->port, d->items[want].url, &d->stop);
             if (r == SHOW_OK) {
                 cur = want;
+                tried = -1;
                 shown_at = loaded_at = GetTickCount();
                 blank = FALSE;
                 if (load_failed) log_msg("monitor %d: page is back", d->idx + 1);
@@ -2261,13 +2281,23 @@ static DWORD WINAPI display_thread(LPVOID p)
                         log_msg("monitor %d: page failed to load: %s", d->idx + 1,
                                 U(d->items[want].url));
                     load_failed = TRUE;
-                    hold_until = GetTickCount() + 15000;
+                    tried = want;
+                    /* Try the other pages first, then wait. */
+                    hold_until = GetTickCount();
+                    if (next_active(active, na, want) == active[0]) hold_until += 15000;
                     set_overlay(d, OV_RECONNECT);
                     continue;
                 }
-                /* The current page is fine: keep it and try again at the
-                 * next rotation or reload. */
-                shown_at = loaded_at = GetTickCount();
+                /* The current page is fine: keep it. A failed reload waits
+                 * for the next one. A failed next page is skipped: go
+                 * straight on to the one after it, unless that brings us
+                 * back to the current page, which then gets another turn. */
+                if (want == cur) {
+                    loaded_at = GetTickCount();
+                } else {
+                    tried = want;
+                    if (next_active(active, na, want) == cur) shown_at = GetTickCount();
+                }
             }
         }
         set_overlay(d, blank ? OV_CLOCK : OV_HIDE);
