@@ -1,4 +1,4 @@
-# SI Screensaver 2.4.2
+# SI Screensaver 2.4.3
 
 A Windows screensaver and digital-signage player. Each monitor shows its own
 web pages full screen in Google Chrome. Monitors with nothing to show get the
@@ -62,9 +62,10 @@ to all** and **Reset pages** help fill the boxes.
 
 ## Recovery
 - **A page fails to load** (internet down, site down): if another page is
-  already showing, it stays up and the failed page is tried again later.
-  Otherwise that monitor shows the clock with "Reconnecting…", tries again
-  every 15 seconds and puts the page back as soon as it loads.
+  already showing, the failed page is skipped and tried again on the next
+  round. If none of the monitor's pages load, it shows the clock with
+  "Reconnecting…", tries again every 15 seconds and puts a page back as soon
+  as one loads.
 - **A page freezes or crashes** ("Aw, Snap!"): each page is checked every 10
   seconds. If it stops answering twice in a row, it's loaded again.
 - **Chrome crashes or is closed**: it's restarted on that monitor within a few

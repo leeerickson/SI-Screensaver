@@ -3,9 +3,12 @@
 #   -Setup     the installer to test
 #   -OldSetup  optional older installer, to test upgrading over it
 #   -Shots     folder for screenshots
+#   -Scenario  main, dead-first (the first page never loads) or schedule (pages
+#              with times and a gap between them)
 # It installs, changes the current user's screensaver and uninstalls, so run it
 # on a throwaway machine.
-param([Parameter(Mandatory)][string]$Setup, [string]$OldSetup, [string]$Shots = 'shots')
+param([Parameter(Mandatory)][string]$Setup, [string]$OldSetup, [string]$Shots = 'shots',
+      [ValidateSet('main', 'dead-first', 'schedule')][string]$Scenario = 'main')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
@@ -111,8 +114,9 @@ try {
   $active = (Get-ItemProperty 'HKCU:\Control Panel\Desktop').'SCRNSAVE.EXE'
   Check 'it is the active screensaver' ($active -like '*SIScreensaver.scr')
 
+  if ($Scenario -eq 'main') {
   # --- signage: rotation, slow page, dead page, frozen page ---
-  Write-Settings @("$base/one 8", "$base/two 8", "$base/slow 8", 'http://127.0.0.1:8799/ 8', "$base/freeze 70") 2
+  Write-Settings @("$base/one 8", "$base/two 8", "$base/slow 8", 'http://127.0.0.1:8799/ 8', "$base/freeze 60") 2
   $sig = Start-Process "$App\SI Screensaver.exe" '/signage' -PassThru
   Check 'Chrome starts' (Log-Has 'started Chrome pid' 20)
   Start-Sleep 7; Shot 'page-one'
@@ -121,8 +125,9 @@ try {
   Check 'slow page is waited for (8 s or more)' (Log-Has '(?s)loading http\S+/slow[^\n]*\n[^\n]*loaded in ([89]|1\d)\.' 60)
   Check 'dead page is noticed' (Log-Has ':8799/ failed to load' 60)
   Start-Sleep 1; Shot 'after-dead-page'
-  Check 'freezing page loads' (Log-Has '(?s)loading http\S+/freeze.*?loaded in' 60)
-  Check 'frozen page is reloaded' (Log-Has 'not responding, reloading' 90)
+  Check 'dead page is skipped for the one after it' (Log-Has ':8799/ failed to load\s+\S+ \S+\s+port \d+: loading http\S+/freeze' 15)
+  Check 'frozen page is reloaded' (Log-Has 'not responding, reloading' 60)
+  Check 'rotation goes on after a page that keeps freezing' (Log-Has '(?s)/freeze.*loading http\S+/one' 60)
   Check 'page control works (no fallback)' (-not ((Read-Log) -match 'using basic control'))
   # Chrome closed or crashed: started again.
   Our-Chrome | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -143,6 +148,35 @@ try {
   Keys @(0x41)
   Check 'a key closes the screensaver' ($s.WaitForExit(10000))
   Write-Host '----- clock log -----'; Write-Host (Read-Log)
+
+  }
+
+  if ($Scenario -eq 'dead-first') {
+    Write-Settings @('http://127.0.0.1:8799/ 8', "$base/one 8", "$base/two 8") 2
+    $sig = Start-Process "$App\SI Screensaver.exe" '/signage' -PassThru
+    Check 'dead first page is noticed' (Log-Has 'page failed to load: \S+:8799/' 40)
+    Check 'the other pages still show' (Log-Has '(?s)loading http\S+/one.*?loaded in.*?loading http\S+/two.*?loaded in' 40)
+    Start-Sleep 3; Shot 'page-two'
+    Check 'the dead page is tried again and skipped' (Log-Has '(?s)/two.*:8799/ failed to load.*loading http\S+/one' 30)
+  }
+
+  if ($Scenario -eq 'schedule') {
+    # Page one for this minute, nothing the next minute, then page two.
+    while ((Get-Date).Second -gt 25) { Start-Sleep 1 }
+    $t = 0..3 | ForEach-Object { (Get-Date).AddMinutes($_).ToString('HH:mm') }
+    Write-Settings @("$($t[0])-$($t[1]) $base/one", "$($t[2])-$($t[3]) $base/two") 2
+    $sig = Start-Process "$App\SI Screensaver.exe" '/signage' -PassThru
+    Check 'page one shows' (Log-Has 'showing http\S+/one' 20)
+    while ((Get-Date).ToString('HH:mm') -ne $t[1]) { Start-Sleep 1 }
+    Start-Sleep 5; Shot 'gap'
+    Check 'page two loads when its time comes' (Log-Has '(?s)loading http\S+/two.*?loaded in' 75)
+    Start-Sleep 3; Shot 'page-two'
+  }
+  if ($Scenario -ne 'main') {
+    Keys @(0x11, 0x10, 0x51)
+    Check 'Ctrl+Shift+Q closes signage' ($sig.WaitForExit(15000))
+    Write-Host '----- signage log -----'; Write-Host (Read-Log)
+  }
 
   # --- uninstall ---
   $un = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |

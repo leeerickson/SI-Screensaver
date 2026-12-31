@@ -12,28 +12,41 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   smoke:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [main, dead-first, schedule]
     steps:
       - uses: actions/checkout@v5
 
-      - name: Get the signed 2.4.2 build and 2.3.1
+      - name: Install compiler (MSYS2 UCRT64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Build
+        shell: msys2 {0}
+        run: CC=gcc RC=windres ./build.sh
+
+      - name: Get the 2.3.1 release, to upgrade from
+        if: matrix.scenario == 'main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download 50375351220 -n SI-Screensaver-signed -D new
-          gh release download v2.3.1 -p '*.exe' -D old
-          Get-ChildItem new, old -File | Get-AuthenticodeSignature | Format-List Path, Status
-          Get-FileHash new/* | Format-List Path, Hash
+        run: gh release download v2.3.1 -p '*.exe' -O old.exe
 
       - name: Install, run and uninstall
         shell: pwsh
-        run: ./tests/windows-smoke.ps1 -Setup 'new\SI Screensaver Setup.exe' -OldSetup (Get-Item old\*.exe).FullName
+        run: >
+          ./tests/windows-smoke.ps1 -Setup 'SI Screensaver Setup.exe' -Scenario ${{ matrix.scenario }}
+          -OldSetup '${{ matrix.scenario == 'main' && 'old.exe' || '' }}'
 
       - name: Screenshots
         if: always()
