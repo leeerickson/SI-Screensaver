@@ -1,0 +1,47 @@
+# Installs the program on a Windows machine with Chrome and checks that it
+# really works: upgrade, page rotation, slow, dead and frozen pages, a Chrome
+# crash, the clock and uninstalling. See tests/windows-smoke.ps1.
+name: Windows smoke test
+
+on:
+  push:
+    branches: ['claude/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  smoke:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Get the signed 2.4.2 build and 2.3.1
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 50375351220 -n SI-Screensaver-signed -D new
+          gh release download v2.3.1 -p '*.exe' -D old
+          Get-ChildItem new, old -File | Get-AuthenticodeSignature | Format-List Path, Status
+          Get-FileHash new/* | Format-List Path, Hash
+
+      - name: Install, run and uninstall
+        shell: pwsh
+        run: ./tests/windows-smoke.ps1 -Setup 'new\SI Screensaver Setup.exe' -OldSetup (Get-Item old\*.exe).FullName
+
+      - name: Screenshots
+        if: always()
+        shell: pwsh
+        run: |
+          Write-Host 'BEGIN SHOTS'
+          Get-ChildItem shots -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "FILE $($_.Name)"
+            Write-Host ([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName), 'InsertLineBreaks'))
+          }
+          Write-Host 'END SHOTS'
