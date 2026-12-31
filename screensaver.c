@@ -2175,9 +2175,11 @@ static DWORD WINAPI display_thread(LPVOID p)
         Tab *t = nt > 0 ? &tabs[0] : NULL;
         BOOL blank = !t || !t->url[0] || strcmp(t->url, "about:blank") == 0;
 
-        /* Ask the page how it is doing every 10 seconds, and straight away
-         * when a different tab is showing. */
-        if (t && !blank && (strcmp(health_id, t->id) != 0 || now - health_at >= 10000)) {
+        /* Ask the page how it is doing every 10 seconds (every second while
+         * it's still loading), and straight away when a different tab is
+         * showing. */
+        if (t && !blank && (strcmp(health_id, t->id) != 0 ||
+                            now - health_at >= (health == PAGE_LOADING ? 1000u : 10000u))) {
             if (strcmp(health_id, t->id) != 0) hung = 0;
             health = cdp_page_state(d->port, t->id);
             health_at = GetTickCount();
