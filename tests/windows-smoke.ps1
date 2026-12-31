@@ -71,7 +71,7 @@ function Install([string]$exe, [string]$version) {
   [void]$p.WaitForExit(15000)
   Check "$version settings window opens" (Wait-For { [W]::Find('SI Screensaver', 'dentify') -ne [IntPtr]::Zero } 15)
   Shot "settings-$version"
-  Get-Process SIScreensaver* -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process "SI Screensaver" -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep 1
 }
 function Write-Settings([string[]]$pages, [int]$closeOn) {
@@ -107,13 +107,13 @@ try {
   }
   Install $Setup $version
   if ($before) { Check 'upgrade keeps the settings' ((Get-FileHash $Ini).Hash -eq $before.Hash) }
-  Check "installed program is $version" ((Get-Item "$App\SIScreensaver.exe").VersionInfo.FileVersion -like "$version*")
+  Check "installed program is $version" ((Get-Item "$App\SI Screensaver.exe").VersionInfo.FileVersion -like "$version*")
   $active = (Get-ItemProperty 'HKCU:\Control Panel\Desktop').'SCRNSAVE.EXE'
   Check 'it is the active screensaver' ($active -like '*SIScreensaver.scr')
 
   # --- signage: rotation, slow page, dead page, frozen page ---
   Write-Settings @("$base/one 8", "$base/two 8", "$base/slow 8", 'http://127.0.0.1:8799/ 8', "$base/freeze 70") 2
-  $sig = Start-Process "$App\SIScreensaver.exe" '/signage' -PassThru
+  $sig = Start-Process "$App\SI Screensaver.exe" '/signage' -PassThru
   Check 'Chrome starts' (Log-Has 'started Chrome pid' 20)
   Start-Sleep 7; Shot 'page-one'
   Check 'second page loads' (Log-Has '(?s)loading http\S+/two.*?loaded in' 40)
@@ -137,7 +137,7 @@ try {
 
   # --- normal screensaver with only the clock, closed by a key ---
   Write-Settings @() 0
-  $s = Start-Process "$App\SIScreensaver.exe" '/s' -PassThru
+  $s = Start-Process "$App\SI Screensaver.exe" '/s' -PassThru
   Start-Sleep 9; Shot 'clock'
   Check 'clock is running' (-not $s.HasExited)
   Keys @(0x41)
@@ -154,7 +154,7 @@ try {
   Check 'program folder is gone' (-not (Test-Path $App))
 } finally {
   Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
-  Get-Process SIScreensaver* -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process "SI Screensaver" -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 if ($script:Failed) { throw "$($script:Failed) check(s) failed" }
 Write-Host 'All checks passed.'
